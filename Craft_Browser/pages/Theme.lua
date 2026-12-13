@@ -399,6 +399,40 @@ CraftBrowserPages["Theme"] = {
         table.insert(comps, locBtn)
         y = y + 40
 
+        -- FR-158: media fallback. Marks the winning copy's media/ as broken (without
+        -- deleting anything) so the fonts move to another installed copy's folder, or,
+        -- with every folder marked, to the game font. Lists the folders Craft knows.
+        local roots = {}
+        for root, build in pairs(Craft._mediaRoots or {}) do
+            roots[#roots + 1] = ("%s (build %d%s)"):format(Craft._mediaHost(root), build,
+                Craft._mediaProbe[root] == false and ", rota" or "")
+        end
+        table.sort(roots)
+        y = addLabel(("FR-158: media = %s · estado = %s"):format(
+            Craft._mediaHost(Craft.mediaPath), tostring(Craft.mediaState)), y + 8)
+        y = addLabel("Carpetas conocidas: " .. table.concat(roots, " · "), y)
+        local function mediaButton(text, x, broken)
+            local b = Craft.Button:Create(parent, {
+                text = text, variant = "outline", size = "sm",
+                onClick = function()
+                    Craft._setMediaBroken(broken and broken() or nil)
+                    print("|cff7fe3e6Craft|r FR-158 estado =", Craft.mediaState, "media =", Craft.mediaPath)
+                    Craft.Theme._notifyAll()
+                    C_Timer.After(0, function() CraftBrowser.Navigate("Theme") end)
+                end,
+            })
+            b:GetFrame():SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+            table.insert(comps, b)
+        end
+        mediaButton("Romper la media ganadora", 16, function() return { Craft._mediaHome } end)
+        mediaButton("Romper todas", 200, function()
+            local all = {}
+            for root in pairs(Craft._mediaRoots) do all[#all + 1] = root end
+            return all
+        end)
+        mediaButton("Restaurar", 320)
+        y = y + 40
+
         return {
             height  = y + 24,
             cleanup = function()
