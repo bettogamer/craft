@@ -33,6 +33,8 @@ globals = {
     "IsControlKeyDown",
     "IsAltKeyDown",
     "InCombatLockdown",
+    "C_CVar",
+    "GetCVarBool",
     -- Player/class info (used by consumers to feed Craft.Theme; ADR-0015 demo)
     "UnitClass",
     "RAID_CLASS_COLORS",

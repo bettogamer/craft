@@ -35,6 +35,45 @@ local function mix(a, b, p) return a + p * (b - a) end
 -- bg channel from the idle endpoint to the hover endpoint as `p` runs 0→1.
 local function lerp(a, b, p) return a + (b - a) * p end
 
+-- ─── Secure variant (FR-157) ───────────────────────────────────────────────
+-- A protected action (target, cast, use, a /tm macro) only runs from a frame
+-- built on SecureActionButtonTemplate, with its attributes set out of combat. In
+-- combat the protected frame itself is locked for addon code: no SetPoint/SetSize,
+-- Show/Hide, EnableMouse, Enable/Disable, SetAttribute. The component's own
+-- reactions (theme, re-measure, disabled) therefore defer every frame-level write
+-- to PLAYER_REGEN_ENABLED; regions (textures, fontstrings) stay free to paint.
+local function inCombat()
+    return InCombatLockdown and InCombatLockdown() and true or false
+end
+
+local _regenQueue, _regenFrame = {}, nil
+local function onRegen(key, fn)
+    _regenQueue[key] = fn       -- keyed: one pending job per button+kind, last wins
+    if not _regenFrame then
+        _regenFrame = CreateFrame("Frame")
+        _regenFrame:SetScript("OnEvent", function()
+            local q = _regenQueue
+            _regenQueue = {}
+            for _, job in pairs(q) do job() end
+        end)
+    end
+    _regenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
+-- The click flank a SecureActionButton acts on. Registering both flanks fires the
+-- macro twice (measured in Spotter M0), so pick the one the client uses for
+-- action buttons: key-down when the ActionButtonUseKeyDown CVar is on (Forever's
+-- default), key-up otherwise.
+local function secureClickFlank()
+    local down
+    if C_CVar and C_CVar.GetCVarBool then
+        down = C_CVar.GetCVarBool("ActionButtonUseKeyDown")
+    elseif GetCVarBool then
+        down = GetCVarBool("ActionButtonUseKeyDown")
+    end
+    return down and "AnyDown" or "AnyUp"
+end
+
 -- ─── Create ────────────────────────────────────────────────────────────────
 function Button:Create(parent, config)
     local self = setmetatable({}, Button)
@@ -59,10 +98,27 @@ function Button:Create(parent, config)
         -- FR-102: override of the theme's outline (t.fontFlags), applyFont's 4th arg —
         -- "" = no outline, nil = theme flag. Re-applied on every re-theme.
         fontFlags    = config.fontFlags,
+        -- FR-157: SecureActionButtonTemplate + `attributes` (type, macrotext, …).
+        secure       = config.secure and true or false,
     }
 
     -- Root frame (WoW Button — has native OnClick)
-    self.frame = CreateFrame("Button", nil, parent)
+    if self._cfg.secure then
+        -- Anchoring, sizing and attributes of a protected frame are blocked in
+        -- combat: a secure button can only be BUILT out of combat. Fail loudly at
+        -- the call site instead of an ADDON_ACTION_BLOCKED from deep inside.
+        if inCombat() then
+            error("Craft.Button: a secure button cannot be created in combat", 2)
+        end
+        self._secure = true
+        self.frame = CreateFrame("Button", nil, parent, "SecureActionButtonTemplate")
+        self.frame:RegisterForClicks(secureClickFlank())
+        if config.attributes then
+            for k, v in pairs(config.attributes) do self.frame:SetAttribute(k, v) end
+        end
+    else
+        self.frame = CreateFrame("Button", nil, parent)
+    end
     self._theme = Craft.Theme.resolve(parent, config, self.frame)  -- FR-104: before any child
 
     -- _border: 4 × 1px edge textures (corner-safe ring). Transparent by default
@@ -122,12 +178,17 @@ function Button:Create(parent, config)
     self:_positionChildren()             -- the label's own glyph height is known now
     self:_remeasureNextFrame()
 
-    -- Interaction scripts
-    self.frame:SetScript("OnEnter",    function() self:_onEnter()    end)
-    self.frame:SetScript("OnLeave",    function() self:_onLeave()    end)
-    self.frame:SetScript("OnMouseDown",function() self:_onMouseDown() end)
-    self.frame:SetScript("OnMouseUp",  function() self:_onMouseUp()   end)
-    self.frame:SetScript("OnClick",    function()
+    -- Interaction scripts. The secure variant HOOKS instead of setting: the
+    -- template owns OnClick (SecureActionButton_OnClick runs the action) and a
+    -- SetScript would replace it. Its onClick is feedback only, after the action.
+    local setScript = self._secure
+        and function(ev, fn) self.frame:HookScript(ev, fn) end
+        or  function(ev, fn) self.frame:SetScript(ev, fn) end
+    setScript("OnEnter",    function() self:_onEnter()    end)
+    setScript("OnLeave",    function() self:_onLeave()    end)
+    setScript("OnMouseDown",function() self:_onMouseDown() end)
+    setScript("OnMouseUp",  function() self:_onMouseUp()   end)
+    setScript("OnClick",    function()
         if not self._cfg.disabled and self._cfg.onClick then
             self._cfg.onClick(self)
         end
@@ -150,9 +211,22 @@ function Button:Create(parent, config)
 end
 
 -- ─── Size ──────────────────────────────────────────────────────────────────
+-- FR-157: true when frame-level writes are allowed now. A secure button in
+-- combat queues `job` for the end of combat (one per kind, last wins) instead.
+function Button:_frameWritable(kind, job)
+    if not self._secure or not inCombat() then return true end
+    onRegen(tostring(self) .. kind, function()
+        if self.frame then job() end
+    end)
+    return false
+end
+
 function Button:_applySize()
     local s = SIZES[self._cfg.size] or SIZES["default"]
     self._size = s
+    if not self:_frameWritable("size", function()
+        self:_applySize(); self:_recalcWidth(); self:_positionChildren()
+    end) then return end
 
     if s.w then
         -- Icon-only: fixed square frame. The width is OURS, so record it as the
@@ -172,6 +246,9 @@ end
 function Button:_recalcWidth()
     local s = self._size
     if not s or s.w then return end  -- icon-only: fixed width
+    if not self:_frameWritable("width", function()
+        self:_recalcWidth(); self:_positionChildren()
+    end) then return end
 
     local hasIcon = self._cfg.icon ~= nil
     local labelW  = self._label:GetStringWidth()
@@ -468,6 +545,7 @@ end
 
 function Button:SetEnabled(enabled)
     self._cfg.disabled = not enabled
+    if self._secure then return self:_applySecureEnabled() end
     if enabled then
         self.frame:SetAlpha(1)
         self.frame:EnableMouse(true)
@@ -479,6 +557,35 @@ function Button:SetEnabled(enabled)
         -- the disabled guards in OnClick/_onEnter/_onLeave.
         self.frame:EnableMouse(self._cfg.tooltip ~= nil)
     end
+end
+
+-- FR-157: disabled on a secure button. The disabled guards only stop OUR
+-- handlers — the template would still run the action — so out of combat the
+-- frame is really Disable()d (it keeps OnEnter/OnLeave, the tooltip still
+-- explains it). In combat Disable/Enable are blocked: the look changes now (alpha
+-- is a non-protected write) and the frame state follows when combat ends.
+function Button:_applySecureEnabled()
+    local enabled = not self._cfg.disabled
+    self.frame:SetAlpha(enabled and 1 or 0.5)
+    if self:_frameWritable("enabled", function() self:_applySecureEnabled() end) then
+        if enabled then self.frame:Enable() else self.frame:Disable() end
+    end
+end
+
+-- FR-157: sets the secure attributes ({ type = "macro", macrotext = "…" }).
+-- Returns false and changes nothing under InCombatLockdown(), or on a button
+-- created without `secure = true`.
+function Button:SetAttributes(attrs)
+    if not self._secure or inCombat() or type(attrs) ~= "table" then return false end
+    for k, v in pairs(attrs) do self.frame:SetAttribute(k, v) end
+    return true
+end
+
+-- Spec hook: the end-of-combat frame (nil until something was deferred).
+function Button._regenFrame() return _regenFrame end
+
+function Button:IsSecure()
+    return self._secure == true
 end
 
 function Button:SetVariant(variant)
@@ -534,8 +641,15 @@ function Button:Destroy()
     end
     Craft.Reactive.disposeAll(self)            -- cut the hover tween + effect (ghost updates)
     self._theme:unregister(self._themeHandle)
-    self.frame:Hide()
+    local f = self.frame
     self.frame = nil
+    -- FR-157: Hide on a protected frame is blocked in combat — at the end of it.
+    if self._secure and inCombat() then
+        f:SetAlpha(0)
+        onRegen(tostring(self) .. "destroy", function() f:Hide() end)
+    else
+        f:Hide()
+    end
 end
 
 Craft.register("Button", Button, _BUILD)
