@@ -168,7 +168,9 @@ inset 1px (padding-box). El borde se vuelve visible en `outline` (`dark:border-i
 | `tooltip` | string | `nil` | Tooltip de `Craft.Tooltip` mostrado en hover. Visible aun si el botón está disabled. |
 | `tone` | string \| table | `nil` | **Color explícito del par label+icono** (FR-077). Un **string** es el nombre de un token del tema (`"sidebarPrimary"`) y se re-resuelve en cada pasada de tema; una **tabla** es un `{r,g,b,a}` literal. `nil` = el color de texto de la variante. Un token desconocido se ignora. |
 | `fontFlags` | string | `nil` | FR-102: flags de fuente de la etiqueta (4.º arg de `Theme.applyFont`; `""` = sin contorno, p. ej. texto claro sobre superficie oscura con el tema en `"OUTLINE"`). `nil` = el `t.fontFlags` global del tema. Se reaplica en cada re-tema. |
-| `onClick` | function | `nil` | `function(self)` en OnClick. |
+| `onClick` | function | `nil` | `function(self)` en OnClick. En la variante `secure` es solo feedback (se engancha con `HookScript`, corre después de la acción protegida). |
+| `secure` | boolean | `false` | (FR-157) Crea el frame con `SecureActionButtonTemplate` para acciones protegidas (seleccionar, lanzar, macros). Misma pinta que el resto. **Solo fuera de combate** (en combate `Create` lanza error). |
+| `attributes` | table | `nil` | (FR-157) Atributos seguros iniciales, p. ej. `{ type = "macro", macrotext = "/targetenemy" }`. Solo con `secure`. |
 
 ---
 
@@ -184,10 +186,27 @@ inset 1px (padding-box). El borde se vuelve visible en `outline` (`dark:border-i
 | `SetIcon(icon)` | `string\|nil → void` | Cambia el icono post-Create (FR-023); `nil` lo quita. Re-tinta, re-mide y re-posiciona. |
 | `SetSize(size)` | `string → void` | Cambia tamaño (dimensiones + padding). |
 | `GetFrame()` | `→ Frame` | Frame raíz para posicionamiento. |
+| `SetAttributes(t)` | `table → boolean` | (FR-157) Fija atributos seguros. Devuelve `false` sin tocar nada en combate o en un botón no seguro. |
+| `IsSecure()` | `→ boolean` | (FR-157) Si el botón se creó con `secure = true`. |
 
 ---
 
 ## Notas de implementación
+
+**Variante segura (FR-157).** Un `Button` con `secure = true` es el mismo componente sobre
+`SecureActionButtonTemplate`. Reglas que el componente cumple por sí mismo:
+- Nada de `SetScript` en el frame: todos sus handlers van con `HookScript`, para no pisar el
+  `OnClick` de la plantilla (que es el que ejecuta la acción).
+- `RegisterForClicks` de **un solo flanco**: `AnyDown` si la CVar `ActionButtonUseKeyDown` está
+  activa, `AnyUp` si no (con los dos, la macro se dispara dos veces).
+- En combate el frame protegido no admite `SetSize`/`SetWidth`/`SetPoint`/`Show`/`Hide`/
+  `Enable`/`Disable`/`SetAttribute`. Re-tema, re-medida, `SetText`/`SetSize` y `disabled` pintan
+  al momento lo que son regiones (texturas, texto, alfa) y aplazan lo del frame a
+  `PLAYER_REGEN_ENABLED`. `Destroy` en combate deja el botón a alfa 0 y lo oculta al salir.
+- `disabled` fuera de combate hace `Disable()` de verdad (los guardas de Craft no paran la acción
+  de la plantilla); el tooltip sigue funcionando. En combate solo cambia la pinta.
+- Anclar el botón (`GetFrame():SetPoint`) es cosa del consumidor y también tiene que ser fuera de
+  combate.
 
 **Tono (FR-077) — por qué existe.** Un botón `ghost` pinta su label con `t.foreground` y el
 icono **hereda ese color**, así que *todo* botón ghost era chrome: gris de interfaz. Pero a

@@ -188,7 +188,8 @@ y no ofrece un `Close` componible. Diferencia de alcance, no bug — ver
 | `description` | string | nil | Texto de descripción bajo el título |
 | `size` | string | `"default"` | Uno de: `"sm"` (320px), `"default"` (384px), `"lg"` (512px), `"xl"` (640px) |
 | `onClose` | function | nil | Callback invocado al cerrar (botón × o Escape) |
-| `closeOnEscape` | boolean | true | Si true, registrar el frame en `UISpecialFrames` |
+| `closeOnEscape` | boolean | true | Esc cierra el diálogo (con `onClose`, como la ×). FR-155: **solo el diálogo de más arriba**, no la `Craft.Window` de debajo (ver «Cierre con Escape»). |
+| `overlayAlpha` | number 0..1 | `0.10` | (FR-156) Alfa del negro del backdrop; el default es el `bg-black/10` de shadcn. Ignorado con `modal = "none"`. |
 | `headerBorder` | boolean | **false** | (FR-088) Dibuja una regla de 1px `t.border` bajo el header, gemela de la del footer. **Opt-in a propósito:** Lyra no pinta `border-b` en `.cn-dialog-header`, así que el default es el shadcn fiel; se enciende en el modal cuyo contenido arranca con controles pegados al encabezado. No cambia la altura de nada. |
 | `fontFlags` | string | `nil` | FR-102: flags de fuente de título y descripción (4.º arg de `Theme.applyFont`; `""` = sin contorno, p. ej. texto claro sobre superficie oscura con el tema en `"OUTLINE"`). `nil` = el `t.fontFlags` global del tema. Se reaplica en cada re-tema. |
 | `modal` | string \| boolean | `"screen"` | (FR-119) Qué bloquea el backdrop: `"screen"`/`true` = toda la pantalla; `"window"` = solo la ventana que aloja el diálogo (la `Craft.Window` más cercana sobre `parent`, o el ancestro más externo bajo `UIParent`; abre centrado en ella y se cierra si se oculta); `false`/`"none"` = nada (diálogo no bloqueante, sin backdrop). |
@@ -207,6 +208,8 @@ y no ofrece un `Close` componible. Diferencia de alcance, no bug — ver
 | `Show()` | void | `dialog.frame:Show()` |
 | `Hide()` | void | `dialog.frame:Hide()` |
 | `Toggle()` | void | Alterna entre Show y Hide según estado actual |
+| `Close()` | void | (FR-155) Cierra por la misma vía que la × y Esc: `onClose` y luego `Hide()`. No-op si ya está cerrado |
+| `SetOverlayAlpha(a)` / `GetOverlayAlpha()` | void / number | (FR-156) Intensidad del backdrop en caliente (se recorta a 0..1). No-op con `modal = "none"` |
 | `Nudge()` | void | (FR-119) Sacude el diálogo una vez (seno amortiguado, 3 vaivenes, 6 px, 0,4 s; vuelve a su sitio exacto). No-op cerrado o si ya se está sacudiendo |
 | `SetModalTarget(t)` | void | (FR-119) Cambia la ventana que bloquea un modal `"window"`; se aplica en el siguiente `Show()` |
 | `SetBaseScale(s)` / `GetBaseScale()` | void / number | Escala del diálogo (FR-068/FR-073). El zoom multiplica sobre ella; `GetFrame():SetScale()` NO funciona |
@@ -262,13 +265,20 @@ end)
 ```
 El header debe tener `EnableMouse(true)`. No existe un titleBar de altura fija: el header es el área de drag natural con `p-4 gap-1`.
 
-**Cierre con Escape (`closeOnEscape = true`):**
-```lua
--- Registrar con nombre único por instancia
-dialog.frame:SetName("Craft_Dialog_" .. instanceId)
-table.insert(UISpecialFrames, dialog.frame:GetName())
-```
-`UISpecialFrames` es el mecanismo nativo de WoW para que Escape cierre frames.
+**Cierre con Escape (`closeOnEscape = true`) — FR-155:**
+El diálogo **no** va en `UISpecialFrames`: `CloseSpecialWindows()` oculta a la vez todos los
+marcos visibles de esa lista, así que un diálogo sobre una `Craft.Window` (que sí está) cerraba
+los dos. Radix cierra solo la capa de arriba. Ahora:
+- `EnableKeyboard(true)` + `SetPropagateKeyboardInput(true)` al crear: toda tecla pasa.
+- Pila de diálogos abiertos (`Show` empuja, `Hide`/`OnHide`/`Destroy` sacan). En `OnKeyDown`,
+  solo el **tope** consume `ESCAPE`: pone la propagación a `false` (fuera de combate) y llama
+  `Close()` (`onClose` + fade). Cualquier otra tecla, o el Esc de otra capa, sigue propagando.
+- Al ocultarse vuelve a propagar (si está en combate, al `PLAYER_REGEN_ENABLED`): un diálogo
+  cerrado nunca se queda comiendo teclas.
+- **Combate:** `SetPropagateKeyboardInput` está protegido. El diálogo se cierra igual, pero el Esc
+  sigue propagando y cierra también lo que haya en `UISpecialFrames` (el comportamiento previo,
+  nunca una tecla tragada). Un diálogo **creado** en combate no puede armar el teclado y cae a
+  `UISpecialFrames` como antes.
 
 **Botón de cierre:**
 El `_closeBtn` es un Frame con `EnableMouse(true)`, posicionado a 8px (`t.spacingSm`) del borde top-right. Los scripts `OnEnter`/`OnLeave` cambian el color de `_closeBg`. En `OnMouseUp` invoca `onClose` si fue provisto y luego `Hide()`.

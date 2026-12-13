@@ -6,6 +6,29 @@ Versioning: [SemVer](https://semver.org/lang/es/)
 
 ## [Unreleased]
 
+## [2.52.0] - 2026-12-13
+
+> **Release v2.52.0 — Esc del Dialog por capas (FR-155), intensidad del fondo (FR-156) y Button seguro (FR-157).** Verificado in-game.
+
+### Added
+- **`Craft.Dialog`: `overlayAlpha` + `SetOverlayAlpha`/`GetOverlayAlpha` (FR-156, para
+  QuantumDungeonTools).** Intensidad del backdrop (0..1); el default sigue siendo `0.10`
+  (`bg-black/10` de shadcn). Ignorado con `modal = "none"`. Demo «FR-156 overlayAlpha» en la página
+  Dialog.
+- **`Craft.Dialog:Close()` (FR-155).** Cierre por la vía de la ×: `onClose` + fade.
+- **`Craft.Button`: variante segura `secure = true` + `attributes` + `SetAttributes`/`IsSecure`
+  (FR-157, para Spotter).** `SecureActionButtonTemplate` con la pinta de siempre: handlers con
+  `HookScript`, un solo flanco de click según `ActionButtonUseKeyDown`, y en combate ninguna
+  escritura sobre el frame protegido (se aplaza a `PLAYER_REGEN_ENABLED`); `SetAttributes` devuelve
+  `false` en combate. Demo «Secure (FR-157)» en la página Button.
+
+### Fixed
+- **`Craft.Dialog`: Esc cerraba también la `Craft.Window` de debajo (FR-155).** El diálogo deja
+  `UISpecialFrames` y captura Esc él mismo (`OnKeyDown` + propagación); con varios abiertos solo
+  cierra el de arriba, como Radix. Esc ahora llama a `onClose`, igual que la ×. En combate degrada
+  al comportamiento anterior (se cierra todo); un diálogo creado en combate sigue en
+  `UISpecialFrames`. `Toggle()` pasa por `Show()`/`Hide()`. Repro «FR-155 Esc» en la página Dialog.
+
 ## [2.51.0] - 2026-11-14
 
 > **Release v2.51.0 — badge por ítem del Sidebar (FR-152) y rect del contenido de Tabs (FR-153).** Verificado in-game.
