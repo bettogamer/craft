@@ -30,6 +30,39 @@ local _instanceCount = 0
 -- false/"none" = nothing (a non-blocking dialog).
 local MODAL_MODES = { screen = "screen", window = "window", none = "none" }
 
+-- FR-155: stack of OPEN dialogs that close on Escape (last = topmost). Escape
+-- used to go through UISpecialFrames, and CloseSpecialWindows() hides EVERY
+-- visible frame of that list at once — so Esc on a dialog over a Craft.Window
+-- closed both. Radix closes only the top layer: each dialog now catches Escape
+-- itself (OnKeyDown) and only the top of this stack acts on it.
+local _escStack = {}
+
+local function stackRemove(d)
+    for i = #_escStack, 1, -1 do
+        if _escStack[i] == d then table.remove(_escStack, i) end
+    end
+end
+
+local function inCombat()
+    return InCombatLockdown and InCombatLockdown() and true or false
+end
+
+-- SetPropagateKeyboardInput is protected in combat for addon code: a deferred
+-- reset to "let every key through" for when the lockdown lifts.
+local _regenQueue, _regenFrame = {}, nil
+local function onRegen(fn)
+    _regenQueue[#_regenQueue + 1] = fn
+    if not _regenFrame then
+        _regenFrame = CreateFrame("Frame")
+        _regenFrame:SetScript("OnEvent", function()
+            local q = _regenQueue
+            _regenQueue = {}
+            for i = 1, #q do q[i]() end
+        end)
+    end
+    _regenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
 local function modalMode(v)
     if v == nil or v == true then return "screen" end
     if v == false then return "none" end
@@ -87,6 +120,10 @@ function Dialog:Create(parent, config)
         modal        = modalMode(config.modal),
         modalTarget  = config.modalTarget,
         nudge        = config.nudge ~= false,
+        -- FR-156: alpha of the backdrop's black fill. Default 0.10 = shadcn
+        -- `bg-black/10`; a busy window behind (a table) may want more separation.
+        -- Ignored with modal = "none" (no backdrop).
+        overlayAlpha = tonumber(config.overlayAlpha) or 0.10,
     }
     self._parent    = parent
     self._baseScale = self._cfg.scale
@@ -140,9 +177,9 @@ function Dialog:Create(parent, config)
         self._overlay:SetAllPoints(UIParent)
         self._overlay:EnableMouse(true)   -- modal: swallow clicks to the UI behind
         self._overlay:Hide()
-        local overlayTex = self._overlay:CreateTexture(nil, "BACKGROUND")
-        overlayTex:SetAllPoints(self._overlay)
-        overlayTex:SetColorTexture(0, 0, 0, 0.10)  -- bg-black/10
+        self._overlayTex = self._overlay:CreateTexture(nil, "BACKGROUND")
+        self._overlayTex:SetAllPoints(self._overlay)
+        self:SetOverlayAlpha(self._cfg.overlayAlpha)  -- bg-black/10 by default (FR-156)
         -- A swallowed click is a click the user meant for something: say why
         -- nothing happened instead of failing silently.
         self._overlay:SetScript("OnMouseDown", function()
@@ -238,6 +275,8 @@ function Dialog:Create(parent, config)
     -- (acceptable); binds are reactive (no polling) so this Hide() won't re-show.
     self.frame:HookScript("OnHide", function()
         self:_stopNudge()  -- FR-119: an Escape mid-shake must not leave it offset
+        stackRemove(self)  -- FR-155
+        self:_resetKeyboardPropagation()
         if self._open and self._open:peek() then
             self._open:set(false)
         end
@@ -385,9 +424,26 @@ function Dialog:Create(parent, config)
     self._footerBorderTex = self._footerBorder:CreateTexture(nil, "BACKGROUND")
     self._footerBorderTex:SetAllPoints(self._footerBorder)
 
-    -- ── Escape key registration ─────────────────────────────────────────────
+    -- ── Escape key (FR-155) ──────────────────────────────────────────────────
+    -- The dialog catches Escape itself instead of joining UISpecialFrames (which
+    -- closes every listed frame at once): the keyboard is enabled with every key
+    -- propagating, and OnKeyDown swallows only an Escape that the TOPMOST open
+    -- dialog consumes. SetPropagateKeyboardInput is protected in combat, so:
+    --   * in combat the Escape keeps propagating — the dialog still closes, but
+    --     whatever else is on UISpecialFrames (the Craft.Window) closes too: the
+    --     pre-FR behaviour, never a swallowed key;
+    --   * a dialog CREATED in combat cannot arm its keyboard at all, so it falls
+    --     back to UISpecialFrames (it still closes with Escape, as before).
     if self._cfg.closeOnEscape then
-        table.insert(UISpecialFrames, frameName)
+        if inCombat() or not self.frame.SetPropagateKeyboardInput then
+            table.insert(UISpecialFrames, frameName)
+            self._escViaSpecialFrames = true
+        else
+            self.frame:EnableKeyboard(true)
+            self.frame:SetPropagateKeyboardInput(true)
+            self._propagate = true
+            self.frame:SetScript("OnKeyDown", function(_, key) self:_onKeyDown(key) end)
+        end
     end
 
     -- ── Theme and layout ───────────────────────────────────────────────────
@@ -590,13 +646,81 @@ function Dialog:Show()
     -- Raise to the top of its strata each open, so re-opening (or opening after
     -- another modal) lands above siblings without depending on creation order.
     if self.frame.Raise then self.frame:Raise() end
+    -- FR-155: the dialog opened last owns Escape (re-opening moves it to the top).
+    if self._cfg.closeOnEscape and not self._escViaSpecialFrames then
+        stackRemove(self)
+        _escStack[#_escStack + 1] = self
+    end
     self._open:set(true)
 end
 
 -- Hides the dialog (fade out) without invoking onClose.
 function Dialog:Hide()
     self:_stopNudge()
+    stackRemove(self)  -- FR-155: a closing dialog no longer owns Escape
     self._open:set(false)
+end
+
+-- ─── Escape (FR-155) ──────────────────────────────────────────────────────
+
+-- The open dialog that owns Escape right now (topmost), or nil.
+function Dialog._escapeOwner()
+    return _escStack[#_escStack]
+end
+
+-- Sets the propagation only when it changes and only when allowed (out of combat).
+function Dialog:_setPropagate(v)
+    if self._propagate == v or inCombat() then return self._propagate == v end
+    self.frame:SetPropagateKeyboardInput(v)
+    self._propagate = v
+    return true
+end
+
+-- Back to "every key goes through" once the dialog is gone; deferred to the end
+-- of combat if needed, so a closed dialog can never keep eating keys.
+function Dialog:_resetKeyboardPropagation()
+    if self._propagate ~= false or not self.frame then return end
+    if not self:_setPropagate(true) then
+        onRegen(function()
+            if self.frame and not self.frame:IsShown() then self:_setPropagate(true) end
+        end)
+    end
+end
+
+function Dialog:_onKeyDown(key)
+    local mine = key == "ESCAPE" and Dialog._escapeOwner() == self
+    if not mine then
+        self:_setPropagate(true)   -- anything else (or Esc for another layer) goes through
+        return
+    end
+    -- Out of combat this swallows the Escape: the window behind stays open and the
+    -- game menu does not open. In combat it cannot (protected), the key goes on.
+    self:_setPropagate(false)
+    self:Close()
+end
+
+-- Closes like the X does: onClose, then the fade out. Public so a consumer's own
+-- "Cancel" button gets the same path.
+-- Spec hook: the end-of-combat frame (nil until something was deferred).
+function Dialog._regenFrame() return _regenFrame end
+
+function Dialog:Close()
+    if not self._open:peek() then return end
+    if self._cfg.onClose then self._cfg.onClose(self) end
+    self:Hide()
+end
+
+-- FR-156: alpha (0..1) of the backdrop's black fill. Default 0.10 (shadcn
+-- bg-black/10). No-op with modal = "none" (there is no backdrop).
+function Dialog:SetOverlayAlpha(a)
+    a = tonumber(a) or 0.10
+    if a < 0 then a = 0 elseif a > 1 then a = 1 end
+    self._cfg.overlayAlpha = a
+    if self._overlayTex then self._overlayTex:SetColorTexture(0, 0, 0, a) end
+end
+
+function Dialog:GetOverlayAlpha()
+    return self._cfg.overlayAlpha
 end
 
 -- ─── Modal scope + nudge (FR-119) ─────────────────────────────────────────
@@ -670,7 +794,7 @@ Dialog._nudgeOffset = nudgeOffset  -- exposed for the spec (pure curve)
 
 -- Toggles visibility (fade in/out).
 function Dialog:Toggle()
-    self._open:set(not self._open:peek())
+    if self._open:peek() then self:Hide() else self:Show() end
 end
 
 -- ─── Destructor ────────────────────────────────────────────────────────────
@@ -678,6 +802,7 @@ function Dialog:Destroy()
     if not self.frame then return end
     Craft.Reactive.disposeAll(self)            -- cut alpha/shown binds + the tween
     self._theme:unregister(self._themeHandle)
+    stackRemove(self)
     self.frame:Hide()
     if self._overlay then
         self._overlay:Hide()
