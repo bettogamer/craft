@@ -6,6 +6,20 @@ Versioning: [SemVer](https://semver.org/lang/es/)
 
 ## [Unreleased]
 
+## [2.53.0] - 2026-12-13
+
+> **Release v2.53.0 — fallback de media cuando la copia ganadora viene incompleta (FR-158).** Verificado in-game.
+
+### Fixed
+- **Una copia de Craft con la `media/` incompleta ya no rompe la UI de todos los consumidores
+  (FR-158, visto con Spotter).** Gana la copia de build mayor y todos pintaban con sus rutas: si
+  le faltaban los TTF generados (vendoreo con `git archive`), el texto fallaba en todos los addons.
+  Ahora cada copia registra su carpeta `media/`. La ganadora prueba la suya con un TTF centinela y,
+  si no carga, usa la carpeta sana de build mayor (`Craft.mediaPath` pasa a apuntar ahí). Si no hay
+  ninguna sana, usa la fuente del juego para el texto. Las rutas ya capturadas (tokens de fuente)
+  se reescriben en `applyFont` (`Craft.resolveMedia`), y un aviso de chat nombra el addon roto.
+  Demo «FR-158» en la página Theme del Browser. Tests: `tests/media_spec.lua`.
+
 ## [2.52.0] - 2026-12-13
 
 > **Release v2.52.0 — Esc del Dialog por capas (FR-155), intensidad del fondo (FR-156) y Button seguro (FR-157).** Verificado in-game.
