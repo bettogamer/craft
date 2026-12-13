@@ -265,7 +265,12 @@ local function makeFrame(frameType, name, parent)
     end
 
     -- FontString methods
-    function f:SetFont(path, size, flags) self._font = path; self._fontSize = size; self._fontFlags = flags end
+    -- FR-158: a path in MockMissingFiles fails like the client ("file not found"):
+    -- SetFont returns false and the FontString keeps no font. Otherwise nil, as before.
+    function f:SetFont(path, size, flags)
+        if MockMissingFiles and MockMissingFiles[path] then return false end
+        self._font = path; self._fontSize = size; self._fontFlags = flags
+    end
     function f:GetFont()                  return self._font, self._fontSize, self._fontFlags end
     function f:SetText(t)
         -- Real WoW errors "FontString:SetText(): Font not set" when a FontString has no
@@ -512,6 +517,8 @@ UISpecialFrames = {}
 -- Combat lockdown (FR-155/157): false unless a spec flips it.
 local _combat = false
 function InCombatLockdown()      return _combat end
+-- FR-158: files the client cannot find (SetFont → false). Specs fill and clear it.
+MockMissingFiles = {}
 function MockSetCombat(v)        _combat = v and true or false end
 
 -- CVars (FR-157: ActionButtonUseKeyDown decides the secure click flank).
