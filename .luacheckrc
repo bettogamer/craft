@@ -49,6 +49,10 @@ globals = {
     "C_Spell",
     -- Font global del juego (ElvUI y otros lo sobreescriben; ADR-0015 demo)
     "STANDARD_TEXT_FONT",
+    -- FR-158: media fallback. debugstack reads which copy calls Craft.register;
+    -- IsLoggedIn decides whether the chat warning waits for PLAYER_LOGIN.
+    "debugstack",
+    "IsLoggedIn",
     -- Native color picker (Craft.ColorSwatch wraps it; mutated pre-Dragonflight style)
     "ColorPickerFrame",
     -- 12.0+ secret values. Craft.Progress guards the numbers it must do arithmetic

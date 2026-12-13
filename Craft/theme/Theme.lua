@@ -335,7 +335,14 @@ function T.locale()
     return T._localeOverride or (GetLocale and GetLocale()) or "enUS"
 end
 
+-- FR-158: a path under a broken media folder goes to the chosen one (or the
+-- game font) before anything else; then the CJK rule below.
+local function mediaFont(path)
+    return (Craft.resolveMedia and Craft.resolveMedia(path)) or path
+end
+
 function T.localeFont(path)
+    path = mediaFont(path)
     if not (path and CJK[T.locale()] and STANDARD_TEXT_FONT) then return path end
     -- Bundled = one of Craft's own TTF names under a media folder (matched by
     -- file name: every embedded copy has its own Craft.mediaPath).
@@ -930,7 +937,8 @@ do
     -- this session (e.g. Geist) loads async too and needs its own probe.
     function T._armFontProbes(tokens)
         local added = false
-        for _, path in ipairs({ tokens.font, tokens.fontMedium, tokens.fontBold, tokens.fontMono }) do
+        for _, raw in ipairs({ tokens.font, tokens.fontMedium, tokens.fontBold, tokens.fontMono }) do
+            local path = mediaFont(raw) -- FR-158: never probe a broken folder's TTF
             if path and not probed[path] then
                 probed[path] = true
                 if not warm then
@@ -965,6 +973,14 @@ do
             polling = true
             C_Timer.After(0.05, check)
         end
+    end
+
+    -- FR-158: Craft.mediaPath moved to another copy's folder (or to the game
+    -- font). Probe the new files and make every component re-apply its fonts.
+    function T._onMediaChanged()
+        if Craft.Theme ~= T then return end
+        T._armFontProbes(T.get())
+        notifyMetricsChanged()
     end
 
     T._armFontProbes(T.get())
