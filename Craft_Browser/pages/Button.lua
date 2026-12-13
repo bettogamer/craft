@@ -169,6 +169,42 @@ CraftBrowserPages["Button"] = {
         })
         y = addRow({ shrinkBtn, target }, y)
 
+        -- FR-157: secure variant. Click = protected action (targeting) through the
+        -- SecureActionButtonTemplate; onClick only prints. In combat: the clicks
+        -- still work, "SetAttributes" prints false and "Toggle disabled" only dims
+        -- (the frame state lands when combat ends).
+        y = addLabel("Secure (FR-157) — click = /targetenemy (acción protegida); prueba también en combate", y)
+        if InCombatLockdown() then
+            y = addLabel("(en combate: un botón seguro no se puede crear — sal de combate y reabre la página)", y)
+        else
+            local say = function(m) print("|cff88ccff[Craft FR-157]|r " .. m) end
+            local targetBtn = Craft.Button:Create(parent, {
+                text = "Target enemy", icon = "crosshair", variant = "outline",
+                secure = true, tooltip = "/targetenemy",
+                attributes = { type = "macro", macrotext = "/targetenemy" },
+                onClick = function() say("onClick (después de la acción)") end,
+            })
+            local clearBtn = Craft.Button:Create(parent, {
+                size = "icon", icon = "x", variant = "ghost", secure = true, tooltip = "/cleartarget",
+                attributes = { type = "macro", macrotext = "/cleartarget" },
+            })
+            local swap = false
+            local swapBtn = Craft.Button:Create(parent, { text = "SetAttributes", variant = "secondary", size = "sm",
+                onClick = function()
+                    swap = not swap
+                    local ok = targetBtn:SetAttributes({ macrotext = swap and "/targetfriend" or "/targetenemy" })
+                    say("SetAttributes → " .. tostring(ok) .. (ok and (swap and " (/targetfriend)" or " (/targetenemy)") or " (en combate)"))
+                end })
+            local dis = false
+            local disBtn = Craft.Button:Create(parent, { text = "Toggle disabled", variant = "secondary", size = "sm",
+                onClick = function()
+                    dis = not dis
+                    targetBtn:SetEnabled(not dis)
+                    say("disabled = " .. tostring(dis))
+                end })
+            y = addRow({ targetBtn, clearBtn, swapBtn, disBtn }, y)
+        end
+
         return {
             height  = y + 24,
             cleanup = function()

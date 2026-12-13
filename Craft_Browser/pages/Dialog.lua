@@ -196,6 +196,59 @@ CraftBrowserPages["Dialog"] = {
         end
         y = y + 48
 
+        -- ── FR-155: Esc closes only the top layer ─────────────────────────────
+        -- Repro of QDT's case: a modal="window" dialog over the Browser window
+        -- (a Craft.Window, on UISpecialFrames). Esc must close ONLY the dialog; with
+        -- the inner one open, only the inner one. In combat Esc closes everything
+        -- (documented degradation) — try both.
+        y = addLabel("FR-155 Esc — abre y pulsa Esc: solo se cierra el diálogo de arriba, el Browser sigue abierto", y)
+        local outerDlg, innerDlg
+        innerDlg = Craft.Dialog:Create(parent, {
+            title       = "Diálogo interior",
+            description = "Esc cierra este; el de debajo sigue abierto.",
+            modal       = "window",
+            size        = "sm",
+            onClose     = function() print("|cff88ccff[Craft FR-155]|r onClose: interior (Esc o X)") end,
+        })
+        table.insert(comps, innerDlg)
+        outerDlg = Craft.Dialog:Create(parent, {
+            title       = "Detalle de la run",
+            description = "Esc cierra solo este diálogo, no la ventana del Browser.",
+            modal       = "window",
+            onClose     = function() print("|cff88ccff[Craft FR-155]|r onClose: exterior (Esc o X)") end,
+        })
+        outerDlg:ShowFooter(52)
+        local of = outerDlg:GetFooter()
+        local openInner = Craft.Button:Create(of, { text = "Abrir otro encima", variant = "outline",
+            onClick = function() innerDlg:Show() end })
+        openInner:GetFrame():SetPoint("RIGHT", of, "RIGHT", -16, 0)
+        table.insert(comps, openInner)
+        table.insert(comps, outerDlg)
+        local escBtn = Craft.Button:Create(parent, { text = "FR-155: abrir diálogo (modal = window)", variant = "outline",
+            onClick = function() outerDlg:Show() end })
+        escBtn:GetFrame():SetPoint("TOPLEFT", parent, "TOPLEFT", 16, -y)
+        table.insert(comps, escBtn)
+        y = y + 48
+
+        -- ── FR-156: backdrop intensity ────────────────────────────────────────
+        y = addLabel("FR-156 overlayAlpha — intensidad del fondo (default 0.10 = bg-black/10)", y)
+        x = 16
+        for _, a in ipairs({ 0.10, 0.25, 0.50 }) do
+            local dlg = Craft.Dialog:Create(parent, {
+                title        = ("overlayAlpha = %.2f"):format(a),
+                description  = "El fondo oscurece solo la ventana bloqueada.",
+                modal        = "window",
+                overlayAlpha = a,
+            })
+            table.insert(comps, dlg)
+            local btn = Craft.Button:Create(parent, { text = ("%.2f"):format(a), variant = "outline",
+                onClick = function() dlg:Show() end })
+            btn:GetFrame():SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+            table.insert(comps, btn)
+            x = x + btn:GetFrame():GetWidth() + 8
+        end
+        y = y + 48
+
         return {
             height  = y + 24,
             cleanup = function()
