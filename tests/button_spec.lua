@@ -588,3 +588,117 @@ describe("Craft.Button whole-pixel layout (FR-149)", function()
         end
     end)
 end)
+
+-- ─── FR-157: secure variant (SecureActionButtonTemplate) ───────────────────
+describe("Button secure (FR-157)", function()
+    local MACRO = { type = "macro", macrotext = "/cleartarget\n/targetexact Hogger\n/tm ~8" }
+    local function regen()
+        local f = Craft.Button._regenFrame()
+        if f then f:_fire("OnEvent", "PLAYER_REGEN_ENABLED") end
+    end
+
+    it("builds on SecureActionButtonTemplate with the given attributes", function()
+        local b = Craft.Button:Create(UIParent, { size = "icon", icon = "crosshair",
+            secure = true, attributes = MACRO })
+        assert.equals("SecureActionButtonTemplate", b.frame._template)
+        assert.equals("macro", b.frame:GetAttribute("type"))
+        assert.equals(MACRO.macrotext, b.frame:GetAttribute("macrotext"))
+        assert.is_true(b:IsSecure())
+        b:Destroy()
+    end)
+
+    it("registers ONE click flank, following ActionButtonUseKeyDown", function()
+        MockSetCVar("ActionButtonUseKeyDown", true)
+        local d = Craft.Button:Create(UIParent, { secure = true })
+        assert.same({ "AnyDown" }, d.frame._clicks)
+        MockSetCVar("ActionButtonUseKeyDown", false)
+        local u = Craft.Button:Create(UIParent, { secure = true })
+        assert.same({ "AnyUp" }, u.frame._clicks)
+        d:Destroy(); u:Destroy()
+    end)
+
+    it("hooks OnClick instead of replacing the template's handler", function()
+        local real, ran = _G.CreateFrame, false
+        _G.CreateFrame = function(...)   -- the template ships SecureActionButton_OnClick
+            local f = real(...)
+            if select(4, ...) == "SecureActionButtonTemplate" then
+                f:SetScript("OnClick", function() ran = true end)
+            end
+            return f
+        end
+        local clicks = 0
+        local ok, b = pcall(Craft.Button.Create, Craft.Button, UIParent,
+            { secure = true, onClick = function() clicks = clicks + 1 end })
+        _G.CreateFrame = real
+        assert.is_true(ok)
+        b.frame:_fire("OnClick")
+        assert.is_true(ran)          -- the protected action still runs
+        assert.equals(1, clicks)     -- and the consumer's feedback after it
+        b:Destroy()
+    end)
+
+    it("plain buttons are not secure and refuse attributes", function()
+        local b = Craft.Button:Create(UIParent, { text = "x" })
+        assert.is_false(b:IsSecure())
+        assert.is_false(b:SetAttributes(MACRO))
+        b:Destroy()
+    end)
+
+    it("SetAttributes returns false in combat, true out of it", function()
+        local b = Craft.Button:Create(UIParent, { secure = true, attributes = MACRO })
+        MockSetCombat(true)
+        assert.is_false(b:SetAttributes({ macrotext = "/tm ~1" }))
+        MockSetCombat(false)
+        assert.equals(MACRO.macrotext, b.frame:GetAttribute("macrotext"))
+        assert.is_true(b:SetAttributes({ macrotext = "/tm ~1" }))
+        assert.equals("/tm ~1", b.frame:GetAttribute("macrotext"))
+        b:Destroy()
+    end)
+
+    it("cannot be created in combat", function()
+        MockSetCombat(true)
+        local ok = pcall(Craft.Button.Create, Craft.Button, UIParent, { secure = true })
+        MockSetCombat(false)
+        assert.is_false(ok)
+    end)
+
+    it("in combat: theme/size/text/disabled never touch the protected frame; they land on regen", function()
+        local b = Craft.Button:Create(UIParent, { text = "Hogger", secure = true })
+        local w0 = b.frame:GetWidth()
+        MockSetCombat(true)
+        -- every one of these would raise in the mock if it wrote the frame
+        b:SetText("Hogger the Destroyer of Worlds")
+        b:SetSize("lg")
+        b:SetEnabled(false)
+        b:_applyTheme(b._t)
+        assert.equals(0.5, b.frame:GetAlpha())          -- the look follows at once
+        assert.is_true(b.frame:IsEnabled())             -- the state waits
+        assert.equals(w0, b.frame:GetWidth())
+        MockSetCombat(false)
+        regen()
+        assert.is_false(b.frame:IsEnabled())
+        assert.is_true(b.frame:GetWidth() > w0)
+        assert.equals(36, b.frame:GetHeight())
+        b:Destroy()
+    end)
+
+    it("disabled out of combat really Disable()s the frame (the action must not run)", function()
+        local b = Craft.Button:Create(UIParent, { text = "x", secure = true, disabled = true, tooltip = "why" })
+        assert.is_false(b.frame:IsEnabled())
+        b:SetEnabled(true)
+        assert.is_true(b.frame:IsEnabled())
+        b:Destroy()
+    end)
+
+    it("Destroy in combat defers the Hide", function()
+        local b = Craft.Button:Create(UIParent, { secure = true })
+        local f = b.frame
+        f:Show()
+        MockSetCombat(true)
+        b:Destroy()
+        assert.equals(0, f:GetAlpha())
+        MockSetCombat(false)
+        regen()
+        assert.is_false(f:IsShown())
+    end)
+end)

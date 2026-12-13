@@ -247,3 +247,114 @@ describe("Craft.Dialog nudge (FR-119)", function()
         assert.is_nil(d._nudgeBase)
     end)
 end)
+
+-- ─── FR-155: Escape closes only the topmost dialog ─────────────────────────
+describe("Dialog Escape (FR-155)", function()
+    local function esc(d) d.frame:_fire("OnKeyDown", "ESCAPE") end
+    local function inSpecial(d)
+        for _, n in ipairs(UISpecialFrames) do if n == d.frame:GetName() then return true end end
+        return false
+    end
+
+    it("catches Escape itself instead of joining UISpecialFrames", function()
+        local d = newDialog()
+        assert.is_false(inSpecial(d))
+        assert.is_true(d.frame:IsKeyboardEnabled())
+        assert.is_true(d.frame:GetPropagateKeyboardInput())
+    end)
+
+    it("swallows Escape out of combat and closes through onClose", function()
+        local closed = 0
+        local d = newDialog({ title = "x", onClose = function() closed = closed + 1 end })
+        d:Show()
+        esc(d)
+        assert.is_false(d.frame:GetPropagateKeyboardInput())  -- the Window behind keeps open
+        assert.is_false(d._open:peek())
+        assert.equals(1, closed)
+        d.frame:_fire("OnHide")                               -- fade ends
+        assert.is_true(d.frame:GetPropagateKeyboardInput())   -- never keeps eating keys
+        d:Destroy()
+    end)
+
+    it("lets every other key through", function()
+        local d = newDialog()
+        d:Show()
+        d.frame:_fire("OnKeyDown", "W")
+        assert.is_true(d.frame:GetPropagateKeyboardInput())
+        assert.is_true(d._open:peek())
+        d:Destroy()
+    end)
+
+    it("with two dialogs open, Escape closes only the top one", function()
+        local a, b = newDialog(), newDialog()
+        a:Show(); b:Show()
+        esc(a)   -- the lower layer receives it first: not its Escape
+        assert.is_true(a.frame:GetPropagateKeyboardInput())
+        assert.is_true(a._open:peek())
+        esc(b)
+        assert.is_false(b._open:peek())
+        assert.is_true(a._open:peek())
+        assert.equals(a, Craft.Dialog._escapeOwner())
+        esc(a)
+        assert.is_false(a._open:peek())
+        a:Destroy(); b:Destroy()
+    end)
+
+    it("in combat: closes but lets Escape propagate (pre-FR behaviour), no blocked call", function()
+        local d = newDialog()
+        d:Show()
+        MockSetCombat(true)
+        esc(d)   -- the mock raises on SetPropagateKeyboardInput in combat
+        assert.is_false(d._open:peek())
+        assert.is_true(d.frame:GetPropagateKeyboardInput())
+        MockSetCombat(false)
+        d:Destroy()
+    end)
+
+    it("created in combat: falls back to UISpecialFrames", function()
+        MockSetCombat(true)
+        local d = newDialog()
+        MockSetCombat(false)
+        assert.is_true(inSpecial(d))
+        assert.is_false(d.frame:IsKeyboardEnabled())
+        d:Destroy()
+    end)
+
+    it("closeOnEscape = false: no keyboard, no UISpecialFrames", function()
+        local d = newDialog({ title = "x", closeOnEscape = false })
+        assert.is_false(inSpecial(d))
+        assert.is_false(d.frame:IsKeyboardEnabled())
+        d:Show()
+        assert.is_true(Craft.Dialog._escapeOwner() ~= d)
+        d:Destroy()
+    end)
+end)
+
+-- ─── FR-156: backdrop intensity ────────────────────────────────────────────
+describe("Dialog overlayAlpha (FR-156)", function()
+    local function alphaOf(d) return select(4, d._overlayTex:GetColorTexture()) end
+
+    it("defaults to shadcn bg-black/10", function()
+        local d = newDialog()
+        assert.equals(0.10, d:GetOverlayAlpha())
+        assert.equals(0.10, alphaOf(d))
+        d:Destroy()
+    end)
+
+    it("takes overlayAlpha from config and SetOverlayAlpha (clamped)", function()
+        local d = newDialog({ title = "x", overlayAlpha = 0.25 })
+        assert.equals(0.25, d:GetOverlayAlpha())
+        assert.equals(0.25, alphaOf(d))
+        d:SetOverlayAlpha(2)
+        assert.equals(1, alphaOf(d))
+        assert.equals(1, d:GetOverlayAlpha())
+        d:Destroy()
+    end)
+
+    it("is ignored with modal = none", function()
+        local d = newDialog({ title = "x", modal = "none", overlayAlpha = 0.5 })
+        assert.is_nil(d._overlayTex)
+        d:SetOverlayAlpha(0.3)   -- no error
+        d:Destroy()
+    end)
+end)

@@ -345,6 +345,25 @@ local function makeFrame(frameType, name, parent)
     function f:SetPushedTexture(t)        end
     function f:SetDisabledTexture(t)      end
     function f:RegisterForClicks(...)     self._clicks = { ... } end
+    function f:Enable()                   self._disabled = false end
+    function f:Disable()                  self._disabled = true end
+    function f:IsEnabled()                return not self._disabled end
+    -- Secure attributes (FR-157). The mock enforces the client's combat rule on
+    -- PROTECTED frames (a secure template): writing in combat raises, the stand-in
+    -- for ADDON_ACTION_BLOCKED, so a spec catches any write the component lets slip.
+    function f:SetAttribute(k, v)
+        if self._template and InCombatLockdown() then error("ADDON_ACTION_BLOCKED: SetAttribute") end
+        self._attrs = self._attrs or {}; self._attrs[k] = v
+    end
+    function f:GetAttribute(k)            return self._attrs and self._attrs[k] end
+    -- Keyboard (FR-155). SetPropagateKeyboardInput is protected in combat.
+    function f:EnableKeyboard(v)          self._keyboard = v and true or false end
+    function f:IsKeyboardEnabled()        return self._keyboard or false end
+    function f:SetPropagateKeyboardInput(v)
+        if InCombatLockdown() then error("ADDON_ACTION_BLOCKED: SetPropagateKeyboardInput") end
+        self._propagate = v and true or false
+    end
+    function f:GetPropagateKeyboardInput() return self._propagate end
 
     -- Frame children
     function f:CreateTexture(name, layer)
@@ -379,6 +398,18 @@ function UIParent:GetEffectiveScale() return 1.0 end
 -- Global CreateFrame
 function CreateFrame(frameType, name, parent, template)
     local f = makeFrame(frameType, name, parent)
+    f._template = template
+    -- A protected frame refuses geometry/visibility writes in combat (FR-157).
+    if template and template:find("Secure") then
+        for _, m in ipairs({ "SetSize", "SetWidth", "SetHeight", "SetPoint", "ClearAllPoints",
+                             "Show", "Hide", "EnableMouse", "Enable", "Disable" }) do
+            local orig = f[m]
+            f[m] = function(...)
+                if InCombatLockdown() then error("ADDON_ACTION_BLOCKED: " .. m) end
+                return orig(...)
+            end
+        end
+    end
     if parent and parent._children then
         parent._children[#parent._children + 1] = f
     end
@@ -477,6 +508,16 @@ PixelUtil = {
 
 -- UISpecialFrames
 UISpecialFrames = {}
+
+-- Combat lockdown (FR-155/157): false unless a spec flips it.
+local _combat = false
+function InCombatLockdown()      return _combat end
+function MockSetCombat(v)        _combat = v and true or false end
+
+-- CVars (FR-157: ActionButtonUseKeyDown decides the secure click flank).
+local _cvars = {}
+function MockSetCVar(k, v)       _cvars[k] = v end
+C_CVar = { GetCVarBool = function(k) return _cvars[k] == true or _cvars[k] == "1" end }
 
 -- DEFAULT_CHAT_FRAME
 DEFAULT_CHAT_FRAME = { AddMessage = function(self, msg) end }
