@@ -6,6 +6,18 @@ Versioning: [SemVer](https://semver.org/lang/es/)
 
 ## [Unreleased]
 
+## [2.53.1] - 2026-12-14
+
+> **Release v2.53.1 — la sonda de media de FR-158 ya no da falso negativo (FR-159).**
+
+### Fixed
+- **Una copia con la `media/` completa ya no se declara rota al instalarse (FR-159, regresión de
+  FR-158, visto con Spotter en WoW Forever).** `SetFont` sobre una TTF que la máquina no ha usado
+  nunca devuelve `false` sin error mientras el cliente la convierte (unos segundos); FR-158 lo
+  tomaba por archivo ausente, dejaba de pedir esas fuentes y el fallo se repetía en cada reinicio.
+  Ahora la sonda usa `pcall`: solo el error `Invalid font asset … file not found` marca la carpeta
+  como rota, y ese error ya no llega a BugSack. Tests: `tests/media_spec.lua`.
+
 ## [2.53.0] - 2026-12-13
 
 > **Release v2.53.0 — fallback de media cuando la copia ganadora viene incompleta (FR-158).** Verificado in-game.
