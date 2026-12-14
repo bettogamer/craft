@@ -24,6 +24,7 @@ end
 -- Deja el estado global como lo encontró: el resto de specs corre en el mismo proceso.
 local function reset()
     _G.MockMissingFiles = {}
+    _G.MockLoadingFiles = {}
     for _, r in ipairs({ OLD, NEW, LATE, "Interface\\AddOns\\Bis\\libs\\Craft\\media\\" }) do
         Craft._mediaRoots[r] = nil
     end
@@ -127,6 +128,35 @@ describe("FR-158 media fallback", function()
         _G.print, _G.IsLoggedIn = origPrint, origLogged
         assert.equals(1, #lines)
         assert.is_true(lines[1]:find("NewHost", 1, true) ~= nil)
+        reset()
+    end)
+
+    it("FR-159: una fuente que aún carga (SetFont → false, sin error) NO es carpeta rota", function()
+        reset()
+        local lines = {}
+        local origPrint, origLogged = _G.print, _G.IsLoggedIn
+        _G.print = function(m) lines[#lines + 1] = m end
+        _G.IsLoggedIn = function() return true end
+        Craft.addMediaRoot(NEW, 50)
+        _G.MockLoadingFiles[HOME .. Craft.MEDIA_SENTINEL] = true  -- primera vez en la máquina
+        Craft._setMediaBroken()
+        _G.print, _G.IsLoggedIn = origPrint, origLogged
+        assert.equals("ok", Craft.mediaState)
+        assert.equals(HOME, Craft.mediaPath)
+        assert.is_true(Craft._mediaProbe[HOME])
+        assert.equals(HOME .. "Inter-Bold.ttf", Craft.resolveMedia(HOME .. "Inter-Bold.ttf"))
+        assert.equals(0, #lines)                          -- sin aviso falso por chat
+        reset()
+    end)
+
+    it("FR-159: el error 'file not found' de la sonda no se propaga", function()
+        reset()
+        Craft.addMediaRoot(NEW, 50)
+        _G.MockMissingFiles[HOME .. Craft.MEDIA_SENTINEL] = true
+        _G.MockLoadingFiles[NEW .. Craft.MEDIA_SENTINEL] = true  -- la sana aún carga: sirve igual
+        Craft._setMediaBroken()                           -- no lanza
+        assert.equals("rebased", Craft.mediaState)
+        assert.equals(NEW, Craft.mediaPath)
         reset()
     end)
 

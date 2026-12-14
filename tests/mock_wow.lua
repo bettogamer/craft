@@ -265,10 +265,14 @@ local function makeFrame(frameType, name, parent)
     end
 
     -- FontString methods
-    -- FR-158: a path in MockMissingFiles fails like the client ("file not found"):
-    -- SetFont returns false and the FontString keeps no font. Otherwise nil, as before.
+    -- FR-158/159: like the client. A path in MockMissingFiles raises "file not
+    -- found"; one in MockLoadingFiles (present, still being converted) returns
+    -- false. Either way the FontString keeps no font. Otherwise nil, as before.
     function f:SetFont(path, size, flags)
-        if MockMissingFiles and MockMissingFiles[path] then return false end
+        if MockMissingFiles and MockMissingFiles[path] then
+            error(("FontString:SetFont(): Invalid font asset (%s): file not found"):format(tostring(path)), 2)
+        end
+        if MockLoadingFiles and MockLoadingFiles[path] then return false end
         self._font = path; self._fontSize = size; self._fontFlags = flags
     end
     function f:GetFont()                  return self._font, self._fontSize, self._fontFlags end
@@ -517,8 +521,10 @@ UISpecialFrames = {}
 -- Combat lockdown (FR-155/157): false unless a spec flips it.
 local _combat = false
 function InCombatLockdown()      return _combat end
--- FR-158: files the client cannot find (SetFont → false). Specs fill and clear it.
+-- FR-158: files the client cannot find (SetFont raises). Specs fill and clear it.
 MockMissingFiles = {}
+-- FR-159: files present but not loaded yet (SetFont → false). Specs fill and clear it.
+MockLoadingFiles = {}
 function MockSetCombat(v)        _combat = v and true or false end
 
 -- CVars (FR-157: ActionButtonUseKeyDown decides the secure click flank).
