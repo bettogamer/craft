@@ -152,8 +152,9 @@ Craft.mediaPath = _MEDIA
 --      back to. One chat line names the broken addon.
 -- Paths captured before a switch (preset font tokens) are rewritten at the single
 -- SetFont chokepoint, Theme's applyFont, through Craft.resolveMedia().
--- Probing a folder that lacks the file costs one "Invalid font asset" error: it
--- happens once per broken folder, and only while no good folder is known.
+-- Probing a folder that lacks the file raises "Invalid font asset": the probe
+-- catches it with pcall, and that error is the only sign of a broken folder
+-- (FR-159: a plain `false` from SetFont is a font still loading).
 Craft.MEDIA_SENTINEL = "Inter-Regular.ttf"
 Craft._mediaRoots = Craft._mediaRoots or {}   -- [folder] = build of the copy that ships it
 Craft._mediaProbe = Craft._mediaProbe or {}   -- [folder] = true (loads) / false (broken)
@@ -163,6 +164,16 @@ if _prevMedia and _prevMedia ~= _MEDIA and Craft._mediaRoots[_prevMedia] == nil 
     Craft._mediaRoots[_prevMedia] = _prevBuild or 0
 end
 
+-- FR-159: only an ERROR means "broken". The client tells two cases apart:
+--   * file missing  → SetFont raises "Invalid font asset (…): file not found";
+--   * file present but never used on this machine → SetFont returns false for a
+--     few seconds while the client converts it (its slug cache, _<flavor>_\Fonts),
+--     then true. Measured in WoW Forever 1.60.1: false at file load and at
+--     PLAYER_LOGIN, true 5 s later, for every new TTF path.
+-- FR-158 read that `false` as "missing", so a well-packaged copy installed fresh
+-- was declared broken, its fonts were never requested again and never converted:
+-- the false negative repeated on every restart. A `false` now counts as loadable
+-- (Theme's font probes re-measure when it settles, bug #4).
 local function probeMedia(root)
     local known = Craft._mediaProbe[root]
     if known ~= nil then return known end
@@ -171,8 +182,8 @@ local function probeMedia(root)
         if not Craft._mediaProbeFS then
             Craft._mediaProbeFS = CreateFrame("Frame"):CreateFontString(nil, "ARTWORK")
         end
-        -- `~= false` on purpose: a client/mock that returns nothing counts as loaded.
-        ok = Craft._mediaProbeFS:SetFont(root .. Craft.MEDIA_SENTINEL, 12, "") ~= false
+        local fs = Craft._mediaProbeFS
+        ok = pcall(fs.SetFont, fs, root .. Craft.MEDIA_SENTINEL, 12, "")
     end
     Craft._mediaProbe[root] = ok
     return ok
